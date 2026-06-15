@@ -5,3 +5,6 @@ requests
 python-dotenv
 ocrmypdf
 PyMuPDF
+python-docx
+pytesseract
+Pillow

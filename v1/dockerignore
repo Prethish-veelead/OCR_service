@@ -1,0 +1,11 @@
+# Never bake secrets or local junk into the image
+.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+.git
+.gitignore
+output/
+*_ocr.pdf
+*.md

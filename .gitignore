@@ -6,7 +6,7 @@ __pycache__/
 *.pyc
 venv/
 .venv/
-
+.env
 # Local OCR output / scratch
 output/
 *_ocr.pdf

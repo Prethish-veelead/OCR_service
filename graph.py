@@ -96,10 +96,11 @@ def download(drive_id: str, file_path: str) -> bytes:
     return r.content
 
 
-def upload(drive_id: str, file_path: str, data: bytes) -> dict:
+def upload(drive_id: str, file_path: str, data: bytes,
+           content_type: str = "application/pdf") -> dict:
     """PUT content to a path. Same path -> replace in place (keeps version history)."""
     url = f"{GRAPH}/drives/{drive_id}/root:/{_enc(file_path)}:/content"
-    r = requests.put(url, headers=_headers("application/pdf"), data=data, timeout=300)
+    r = requests.put(url, headers=_headers(content_type), data=data, timeout=300)
     r.raise_for_status()
     return r.json()
 
@@ -111,34 +112,8 @@ def get_field(drive_id: str, file_path: str, column: str):
     return r.json().get(column)
 
 
-# def set_field(drive_id: str, file_path: str, column: str, value: str) -> dict:
-#     url = f"{GRAPH}/drives/{drive_id}/root:/{_enc(file_path)}:/listItem/fields"
-#     r = requests.patch(url, headers=_headers("application/json"), json={column: value}, timeout=30)
-#     r.raise_for_status()
-#     return r.json()
 def set_field(drive_id: str, file_path: str, column: str, value: str) -> dict:
     url = f"{GRAPH}/drives/{drive_id}/root:/{_enc(file_path)}:/listItem/fields"
-
-    payload = {column: value}
-
-    print("\n========== GRAPH PATCH ==========")
-    print("URL:", url)
-    print("FILE:", file_path)
-    print("COLUMN:", column)
-    print("VALUE:", value)
-    print("PAYLOAD:", payload)
-
-    r = requests.patch(
-        url,
-        headers=_headers("application/json"),
-        json=payload,
-        timeout=30,
-    )
-
-    print("STATUS:", r.status_code)
-    print("RESPONSE BODY:")
-    print(r.text)
-    print("=================================\n")
-
+    r = requests.patch(url, headers=_headers("application/json"), json={column: value}, timeout=30)
     r.raise_for_status()
     return r.json()

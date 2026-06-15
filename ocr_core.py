@@ -1,18 +1,18 @@
 """OCR routing 'brain' — operates on bytes so it can be driven by the Graph API.
 
-Same logic proven locally in run_ocr.py:
-  image / scanned / mixed / born-digital, plus Word(.docx)-with-images via PDF.
+Routes: image / scanned PDF / mixed PDF / born-digital / Word-with-images.
+Word stays Word: its embedded-image text is OCR'd and appended in place.
 """
 import io
 import logging
 import os
-import subprocess
 import tempfile
 import zipfile
 
 import fitz  # PyMuPDF
 import ocrmypdf
 
+import docx_ocr
 from config import Config
 
 log = logging.getLogger("ocr-core")
@@ -22,17 +22,8 @@ MIXED = "mixed"
 BORN_DIGITAL = "born_digital"
 IMAGE = "image"
 
-# IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
 DOCX_EXTS = {".docx", ".doc"}
-
-# LibreOffice PDF export that PRESERVES image quality (no downsample, lossless).
-# For smaller files: UseLosslessCompression false + add "Quality" long "90".
-PDF_HQ_FILTER = (
-    'pdf:writer_pdf_Export:'
-    '{"UseLosslessCompression":{"type":"boolean","value":"true"},'
-    '"ReduceImageResolution":{"type":"boolean","value":"false"}}'
-)
 
 
 def _ext(name: str) -> str:
@@ -74,20 +65,6 @@ def classify_pdf(pdf_bytes: bytes) -> str:
     return BORN_DIGITAL if has_text else SCANNED
 
 
-def convert_docx_to_pdf(data: bytes, suffix: str = ".docx") -> bytes:
-    with tempfile.TemporaryDirectory() as tmp:
-        in_path = os.path.join(tmp, "input" + suffix)
-        with open(in_path, "wb") as f:
-            f.write(data)
-        subprocess.run(
-            ["soffice", "--headless", "--convert-to", PDF_HQ_FILTER, "--outdir", tmp,
-             "-env:UserInstallation=file:///tmp/lo_ocr", in_path],
-            check=True, capture_output=True, timeout=180,
-        )
-        with open(os.path.join(tmp, "input.pdf"), "rb") as f:
-            return f.read()
-
-
 def _ocr_kwargs(route: str, sidecar: str) -> dict:
     base = dict(language=Config.OCR_LANGUAGES, sidecar=sidecar, progress_bar=False)
     if route == MIXED:
@@ -116,29 +93,37 @@ def run_ocr(data: bytes, route: str, suffix: str) -> tuple[bytes, str]:
     return pdf_out, text
 
 
-def process_document(data: bytes, file_name: str) -> dict:
-    """Decide what to do and (when needed) produce a searchable PDF.
+def _no_text(text: str) -> bool:
+    return len((text or "").strip()) < Config.NO_TEXT_MIN_CHARS
 
-    action: "skip" | "replace" (same PDF in place) | "sibling" (new .pdf next to original)
-    """
+
+def process_document(data: bytes, file_name: str) -> dict:
+    """action: skip | no_text | replace_docx | replace | sibling"""
     ext = _ext(file_name)
     stem = os.path.splitext(file_name)[0]
 
+    # ---- Word: keep .docx, OCR embedded images, append text in place ----
     if is_word(file_name):
         if not docx_has_images(data):
             return {"action": "skip", "reason": "word-no-images", "route": None}
-        pdf = convert_docx_to_pdf(data, ext)
-        out_pdf, text = run_ocr(pdf, MIXED, ".pdf")
-        return {"action": "sibling", "route": "word->mixed", "pdf": out_pdf,
-                "text": text, "out_name": stem + ".pdf"}
+        new_docx, text = docx_ocr.ocr_images_in_docx(data)
+        if _no_text(text):
+            return {"action": "no_text", "route": "word", "text": text}
+        return {"action": "replace_docx", "route": "word", "docx": new_docx, "text": text}
 
+    # ---- Image -> new searchable PDF ----
     if is_image(file_name):
         out_pdf, text = run_ocr(data, IMAGE, ext)
+        if _no_text(text):
+            return {"action": "no_text", "route": IMAGE, "text": text}
         return {"action": "sibling", "route": IMAGE, "pdf": out_pdf,
                 "text": text, "out_name": stem + ".pdf"}
 
+    # ---- PDF ----
     route = classify_pdf(data)
     if route == BORN_DIGITAL:
         return {"action": "skip", "reason": "born-digital", "route": route}
     out_pdf, text = run_ocr(data, route, ext or ".pdf")
+    if route == SCANNED and _no_text(text):
+        return {"action": "no_text", "route": route, "text": text}
     return {"action": "replace", "route": route, "pdf": out_pdf, "text": text}
